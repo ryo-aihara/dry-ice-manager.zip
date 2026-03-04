@@ -1,0 +1,449 @@
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dry Ice Manager</title>
+<style>
+
+body{
+font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto;
+background:#f2f3f7;
+margin:0;
+padding:16px;
+}
+
+.app{
+max-width:760px;
+margin:auto;
+}
+
+h1{
+margin:0 0 10px 0;
+font-size:24px;
+}
+
+.row{
+display:flex;
+flex-wrap:wrap;
+gap:8px;
+margin-top:10px;
+}
+
+button{
+border:none;
+border-radius:12px;
+padding:10px 14px;
+background:#ffffff;
+box-shadow:0 6px 14px rgba(0,0,0,.08);
+font-size:16px;
+}
+
+button.active{
+background:#4f46e5;
+color:white;
+}
+
+input{
+flex:1;
+border-radius:12px;
+border:1px solid #ddd;
+padding:10px;
+font-size:16px;
+}
+
+textarea{
+width:100%;
+height:120px;
+margin-top:10px;
+border-radius:12px;
+border:1px solid #ddd;
+}
+
+#cards{
+margin-top:14px;
+}
+
+.card{
+background:white;
+border-radius:16px;
+padding:18px;
+margin-bottom:10px;
+box-shadow:0 8px 18px rgba(0,0,0,.08);
+position:relative;
+transition:transform .08s;
+}
+
+.card:active{
+transform:scale(.97);
+}
+
+.card.selected{
+background:#eef2ff;
+border:3px solid #4f46e5;
+}
+
+.card.selected::before{
+content:'';
+position:absolute;
+left:0;
+top:0;
+bottom:0;
+width:6px;
+background:#4f46e5;
+border-radius:16px 0 0 16px;
+}
+
+.course{
+font-size:30px;
+font-weight:800;
+}
+
+.meta{
+font-size:18px;
+margin-top:4px;
+}
+
+.check{
+position:absolute;
+top:8px;
+right:10px;
+background:#4f46e5;
+color:white;
+border-radius:50%;
+padding:3px 7px;
+font-size:14px;
+}
+
+.hidden{display:none;}
+
+.total{
+margin-top:14px;
+font-size:18px;
+font-weight:700;
+}
+
+.data{
+background:#111827;
+color:#e5e7eb;
+border-radius:12px;
+padding:12px;
+white-space:pre;
+font-family:monospace;
+margin-top:10px;
+}
+
+</style>
+</head>
+<body>
+
+<div class="app">
+
+<h1>Dry Ice Manager</h1>
+
+<div class="row">
+<button class="day" data-day="mon">月</button>
+<button class="day" data-day="tue">火</button>
+<button class="day" data-day="wed">水</button>
+<button class="day" data-day="thu">木</button>
+<button class="day" data-day="fri">金</button>
+<button id="resetDay">この曜日リセット</button>
+</div>
+
+<div class="row">
+<button id="binAll" class="active">ALL</button>
+<button id="bin1">1便</button>
+<button id="bin2">2便</button>
+</div>
+
+<div class="row">
+<input id="search" placeholder="検索 例:501 または 501-510">
+</div>
+
+<div class="row">
+<button class="group active" data-group="U">未振分</button>
+<button class="group" data-group="A">A</button>
+<button class="group" data-group="B">B</button>
+<button class="group" data-group="C">C</button>
+<button class="group" data-group="D">D</button>
+<button class="group" data-group="E">E</button>
+</div>
+
+<div class="row">
+<button id="modeCard" class="active">カード</button>
+<button id="modeData">DATA</button>
+<button id="csvToggle">CSV</button>
+<button id="returnBtn">未振分へ戻す</button>
+</div>
+
+<div id="csvBox" class="hidden">
+<textarea id="csvInput"></textarea>
+<button id="loadCsv">CSV読込</button>
+</div>
+
+<div id="cards"></div>
+<div id="data" class="data hidden"></div>
+
+<div class="total">
+<div id="dryTotal"></div>
+<div id="coolTotal"></div>
+</div>
+
+</div>
+
+<script>
+
+let state={
+day:"mon",
+bin:"ALL",
+group:"U",
+items:[],
+selected:new Set(),
+shimeSize:0,
+mode:"card"
+}
+
+function weekId(){
+let d=new Date()
+let day=d.getDay()
+let diff=(day===0?-6:1-day)
+d.setDate(d.getDate()+diff)
+return d.toISOString().slice(0,10)
+}
+
+function storageKey(){
+return "dryice_"+weekId()+"_"+state.day
+}
+
+function save(){
+localStorage.setItem(storageKey(),JSON.stringify(state.items))
+}
+
+function load(){
+let raw=localStorage.getItem(storageKey())
+state.items=raw?JSON.parse(raw):[]
+}
+
+function coolSheets(c){
+if(c>=501 && c<=510) return 60
+if(c>=601 && c<=619) return 50
+if(c>=621 && c<=648) return 40
+return 0
+}
+
+function render(){
+
+let cards=document.getElementById("cards")
+let data=document.getElementById("data")
+
+cards.innerHTML=""
+data.classList.add("hidden")
+
+let search=document.getElementById("search").value.trim()
+
+let list=state.items.filter(i=>{
+
+if(state.bin!=="ALL" && i.bin!==state.bin) return false
+if(i.group!==state.group) return false
+
+if(search){
+if(search.includes("-")){
+let [s,e]=search.split("-").map(Number)
+if(i.course<s || i.course>e) return false
+}else{
+if(!String(i.course).includes(search)) return false
+}
+}
+
+return true
+})
+
+let dry=0
+let cool=0
+
+list.forEach(item=>{
+
+let total=item.shime*state.shimeSize + item.cut
+dry+=total
+cool+=coolSheets(item.course)
+
+if(state.mode==="card"){
+
+let el=document.createElement("div")
+el.className="card"+(state.selected.has(item.id)?" selected":"")
+
+el.innerHTML=
+"<div class='course'>"+item.course+"</div>"+
+"<div class='meta'>bin"+item.bin+"</div>"+
+"<div class='meta'>〆"+item.shime+" cut"+item.cut+"</div>"
+
+if(state.selected.has(item.id)){
+let c=document.createElement("div")
+c.className="check"
+c.innerText="✓"
+el.appendChild(c)
+}
+
+el.onclick=()=>{
+
+if(state.selected.has(item.id)){
+state.selected.delete(item.id)
+}else{
+state.selected.add(item.id)
+}
+
+render()
+
+}
+
+cards.appendChild(el)
+
+}
+
+})
+
+if(state.mode==="data"){
+data.classList.remove("hidden")
+data.textContent=JSON.stringify(list,null,2)
+}
+
+let cases=Math.floor(dry/state.shimeSize||0)
+let bara=dry%state.shimeSize||0
+let carriers=Math.floor(cool/20)
+
+document.getElementById("dryTotal").innerText="ドライアイス "+cases+"ケース "+bara+"バラ"
+document.getElementById("coolTotal").innerText="蓄冷材 "+cool+"枚 / キャリア "+carriers
+
+}
+
+document.getElementById("returnBtn").onclick=()=>{
+
+state.items.forEach(i=>{
+if(state.selected.has(i.id)){
+i.group="U"
+}
+})
+
+state.selected.clear()
+save()
+render()
+
+}
+
+document.querySelectorAll(".group").forEach(btn=>{
+
+btn.onclick=()=>{
+
+document.querySelectorAll(".group").forEach(b=>b.classList.remove("active"))
+btn.classList.add("active")
+
+if(state.selected.size>0){
+
+state.items.forEach(i=>{
+if(state.selected.has(i.id)){
+i.group=btn.dataset.group
+}
+})
+
+state.selected.clear()
+save()
+render()
+return
+
+}
+
+state.group=btn.dataset.group
+render()
+
+}
+
+})
+
+document.getElementById("binAll").onclick=()=>{state.bin="ALL";setBin("binAll");render()}
+document.getElementById("bin1").onclick=()=>{state.bin="1";setBin("bin1");render()}
+document.getElementById("bin2").onclick=()=>{state.bin="2";setBin("bin2");render()}
+
+function setBin(id){
+["binAll","bin1","bin2"].forEach(b=>document.getElementById(b).classList.remove("active"))
+document.getElementById(id).classList.add("active")
+}
+
+document.getElementById("search").oninput=render
+
+document.getElementById("csvToggle").onclick=()=>{
+document.getElementById("csvBox").classList.toggle("hidden")
+}
+
+document.getElementById("loadCsv").onclick=()=>{
+
+let text=document.getElementById("csvInput").value.trim()
+let lines=text.split("\n")
+
+state.shimeSize=parseInt(lines[0].split(",")[1])
+
+state.items=[]
+
+for(let i=2;i<lines.length;i++){
+
+let [course,bin,shime,cut]=lines[i].split(",")
+
+state.items.push({
+id:crypto.randomUUID(),
+course:Number(course),
+bin:bin,
+shime:Number(shime),
+cut:Number(cut),
+group:"U"
+})
+
+}
+
+save()
+render()
+
+}
+
+document.querySelectorAll(".day").forEach(btn=>{
+
+btn.onclick=()=>{
+state.day=btn.dataset.day
+load()
+render()
+}
+
+})
+
+document.getElementById("resetDay").onclick=()=>{
+
+localStorage.removeItem(storageKey())
+state.items=[]
+render()
+
+}
+
+document.getElementById("modeCard").onclick=()=>{
+
+state.mode="card"
+document.getElementById("modeCard").classList.add("active")
+document.getElementById("modeData").classList.remove("active")
+render()
+
+}
+
+document.getElementById("modeData").onclick=()=>{
+
+state.mode="data"
+document.getElementById("modeData").classList.add("active")
+document.getElementById("modeCard").classList.remove("active")
+render()
+
+}
+
+load()
+render()
+
+</script>
+
+</body>
+</html>
